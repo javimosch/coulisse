@@ -24,21 +24,28 @@ func pc_lock(c, verb, who) (r) {
     _, o, _ := exec("sh " + q(expand(c.put.lock)) + " " + verb + " " + q(who))
     r = trim(o)
 }
+// if this process dies (a timeout, ^C), the PC is given back all the same
+func free_on_death(c, who) {
+    script := q(expand(c.put.lock))
+    held := pc_lock(c, "who", who)
+    _, _, _ := exec("T=$PPID; (while kill -0 $T 2>/dev/null; do sleep 3; done; [ \"$(sh " + script + " who)\" = " + q(held) + " ] && sh " + script + " free " + q(who) + ") >/dev/null 2>&1 </dev/null &")
+}
 func take_pc(c, who, wait) {
     if c.put.lock == "" { return }
+    // a queue lets 'take' through only when nobody is waiting: stand in line once, with 'wait'
+    if pc_lock(c, "take", who) != "yours" && wait > 0 {
+        _, o, _ := exec("sh " + q(expand(c.put.lock)) + " wait " + q(who) + " " + str(wait))
+        // the script knows 'wait' and timed out: do not wait the same time again
+        if !contains(o, "yours") && contains(o, "HELD") { wait = 0 }
+    }
+    // asking again says 'yours' to whoever holds it; a script without 'wait' is polled here
     t := 0
-    while true {
-        if pc_lock(c, "take", who) == "yours" {
-            // if this process dies (a timeout, ^C), the PC is given back all the same
-            script := q(expand(c.put.lock))
-            held := pc_lock(c, "who", who)
-            _, _, _ := exec("T=$PPID; (while kill -0 $T 2>/dev/null; do sleep 3; done; [ \"$(sh " + script + " who)\" = " + q(held) + " ] && sh " + script + " free " + q(who) + ") >/dev/null 2>&1 </dev/null &")
-            return
-        }
+    while pc_lock(c, "take", who) != "yours" {
         if t >= wait { fail(100, "pc_busy", "PC busy: " + pc_lock(c, "who", who), "run again later, or --wait SECONDS") }
         sleep(5000)
         t = t + 5
     }
+    free_on_death(c, who)
 }
 func free_and_fail(c, who, code, typ, msg, hint) {
     pc_lock(c, "free", who)

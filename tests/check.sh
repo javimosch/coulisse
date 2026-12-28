@@ -42,6 +42,14 @@ is no_view "$(code "$B" shot p w)" 92
 has guide "$("$B" guide --text)" "coulisse shot"
 is guide_json "$("$B" guide | python3 -c 'import json,sys;json.load(sys.stdin);print("yes")')" yes
 has error_typed "$("$B" nothing 2>&1)" '"type":"unknown_command"'
+# put stands in a queue with 'wait' (take is refused while others wait); the PC here does not exist
+cat > q.sh <<'EOT'
+echo "$1" >> verbs
+case "$1" in take) [ -f got ] && echo yours || echo "HELD by x";; wait) touch got; echo yours;; who) echo me;; esac
+EOT
+mkdir -p built && touch built/a.exe
+printf '{"pc":{"ssh":"nowhere.invalid","dir":"x"},"put":{"root":"C:\\\\x","lock":"q.sh"}}' > .coulisse.json
+"$B" put built --name t --wait 30 >/dev/null 2>&1; has queue_wait "$(tr '\n' ' ' < verbs)" "take wait take "
 # the example a stranger starts from
 cp -r "$SRC/examples/hello" "$T/hello"; cd "$T/hello"; git init -q
 o=$("$B" shot yard --build 2>/dev/null); has example_shot "$o" "sheet: "; has example_ms "$o" " ms  lum "

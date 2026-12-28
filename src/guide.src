@@ -4,7 +4,7 @@ func commands() (c) {
     c = []Cmd2{
         Cmd2{"shot", "PLACE [VIEW...] [--build] [--ref|--beside IMG] [--at X,Z] [--step N] [--turn R] [--pitch R] [--walk NAME] [--colour] [--times] [--out DIR]", "draw the named views on the test PC: ms per picture, mean colour, one contact sheet"},
         Cmd2{"time", "PLACE [WALK] [--every N] [--top N] [--build]", "the dearest places of a recorded walk, against the frame budget"},
-        Cmd2{"put", "FOLDER --name NAME [--exe F] [--env K=V] [--shortcut TITLE] [--wait S] [--no-start]", "install a built folder on the test PC (old one kept as NAME-before) and start it once, muted"},
+        Cmd2{"put", "FOLDER --name NAME [--exe F] [--env K=V] [--shortcut TITLE] [--as NAME] [--wait S] [--no-start]", "install a built folder on the test PC (old one kept as NAME-before) and start it once, muted"},
         Cmd2{"src", "[FILE|DIR] --func NAME [--grep TEXT] [--around N] [--no-comments]", "one function, macro, constant or struct in short lines with line numbers"},
         Cmd2{"src", "FILE|DIR --list [--kind func|define|struct|var|proto] [--match TEXT]", "what a file (or each file under a folder) defines: signature and comment, one a line"},
         Cmd2{"src", "[DIR] --uses NAME [--limit N]", "where a name is used: file, line, enclosing definition, 80 characters"},
@@ -58,7 +58,7 @@ func guide_text() (t) {
         "time.cmd: gets WALK and EVERY. Print lines 'step N A B C D': the time ahead, right, back, left in 1/100 ms.",
         "",
         "## Lock",
-        "coulisse has no lock or queue of its own. If the test PC is shared, put.lock names your script: 'take|free NAME' and 'who', printing 'yours' when taken. put takes it itself; shot and time leave it to your scripts.",
+        "coulisse has no lock or queue of its own. If the test PC is shared, put.lock names your script: 'take|free NAME' and 'who', printing 'yours' when taken (again to its holder), and if it queues, 'wait NAME SECONDS' ('HELD ...' on timeout). put takes it itself; shot and time leave it to your scripts.",
         "",
         "## Exit codes"
     }
