@@ -39,6 +39,8 @@ o=$(MODE=good "$B" shot p --beside home/.cache/coulisse/*/p/v.png --json 2>/dev/
 sed -i 's/"draw":/"time":{"cmd":"echo step 1 900 1300 800 700"},"draw":/' .coulisse.json
 o=$("$B" time p 2>/dev/null); has time_over "$o" "1 views over 12.0"; has time_worst "$o" "step 1 right 13.0 ms"
 is no_view "$(code "$B" shot p w)" 92
+sed -i 's/"views":\[{"name":"v","step":1}\]/"views":[{"name":"v","step":1},{"name":"u","step":2}]/' .coulisse.json
+o=$(MODE=good "$B" shot p v u --at 5,5 2>/dev/null); has at_both "$o" "drew 2/2"
 has guide "$("$B" guide --text)" "coulisse shot"
 is guide_json "$("$B" guide | python3 -c 'import json,sys;json.load(sys.stdin);print("yes")')" yes
 has error_typed "$("$B" nothing 2>&1)" '"type":"unknown_command"'

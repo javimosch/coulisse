@@ -26,7 +26,9 @@ func error_lines(s, n) (r) {
         if contains(low, "error") || contains(low, "not built") || contains(low, "failed") {
             x := l
             if len(x) > 200 { x = substr(x, 0, 200) }
-            out = append(out, x)
+            seen := false
+            for _, o := range out { if o == x { seen = true } }
+            if !seen { out = append(out, x) }
         }
         if len(out) >= n { break }
     }
@@ -194,19 +196,24 @@ func cmd_shot(a, explicit) {
     p := find_place(c, place)
     views := []View{}
     if at != "" || step >= 0 || turn != "" || pitch != "" || walk != "" {
-        // a view given on the command line: starts from the named view, else from the first
-        v := p.views[0]
-        if len(names) > 0 { v = find_view(p, names[0]) } else {
+        // a spot given on the command line changes every named view (else one, from the place's first)
+        base_views := []View{}
+        for _, n := range names { base_views = append(base_views, find_view(p, n)) }
+        if len(base_views) == 0 {
+            v := p.views[0]
             v.name = "custom"
             v.at = ""
             v.ref = ""
+            base_views = append(base_views, v)
         }
-        if at != "" { v.at = at }
-        if step >= 0 { v.step = step }
-        if turn != "" { v.turn = parse_float(turn) }
-        if pitch != "" { v.pitch = parse_float(pitch) }
-        if walk != "" { v.walk = walk }
-        views = append(views, v)
+        for _, v := range base_views {
+            if at != "" { v.at = at }
+            if step >= 0 { v.step = step }
+            if turn != "" { v.turn = parse_float(turn) }
+            if pitch != "" { v.pitch = parse_float(pitch) }
+            if walk != "" { v.walk = walk }
+            views = append(views, v)
+        }
     } else if len(names) == 0 {
         views = p.views
     } else {
