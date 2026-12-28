@@ -39,3 +39,5 @@ Early: used on one real project, and what it saves in tokens or time is not meas
 ## Licence
 
 MIT, see [LICENSE](LICENSE).
+
+A tool from [Machin Technologies](https://machin-technologies.intrane.fr/).
