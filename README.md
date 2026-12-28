@@ -36,7 +36,8 @@ Write `.coulisse.json` and up to three scripts (build, draw, time); start from `
 
     tests/check.sh            # no test PC needed
 
-Early: used on one real project, and what it saves in tokens or time is not measured yet. No telemetry.
+Early: used on one real project. Measured on one task, one run with and one without: about 12% fewer tokens and
+9% fewer tool calls, waiting for the test PC not counted. A small gain, and one run proves little. No telemetry.
 
 ## Licence
 
