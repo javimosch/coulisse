@@ -1,0 +1,32 @@
+// common: errors (cli-output-spec), shell, paths, small helpers
+var g_json = false
+// the typed error: stdout with --json, else stderr (cli-output-spec)
+func fail(code, typ, msg, hint) {
+    rec := "false"
+    if code >= 100 && code < 110 { rec = "true" }
+    t := "{\"ok\":false,\"error\":{\"code\":" + str(code) + ",\"type\":" + json(typ) + ",\"message\":" + json(msg) + ",\"recoverable\":" + rec + ",\"suggestions\":[" + json(hint) + "]}}"
+    if g_json { println(t) } else { eprintln(t) }
+    exit(code)
+}
+func q(s) (r) { r = "'" + replace(s, "'", "'\\''") + "'" }
+func expand(p) (r) {
+    r = p
+    if has_prefix(p, "~/") { r = env("HOME") + substr(p, 1, len(p)) }
+}
+func base(p) (r) {
+    parts := split(p, "/")
+    r = parts[len(parts) - 1]
+}
+func pad(s, n) (r) {
+    r = s
+    while len(r) < n { r = r + " " }
+}
+func f1(x) (r) {
+    t := int(x * 10.0 + 0.5)
+    r = str(t / 10) + "." + str(t % 10)
+}
+func flag_value(a, i) (v) {
+    if i + 1 >= len(a) { fail(80, "usage", a[i] + " needs a value", "coulisse help") }
+    v = a[i + 1]
+}
+func lines_of(s) (r) { r = split(s, "\n") }

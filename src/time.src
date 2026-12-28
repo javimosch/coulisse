@@ -1,0 +1,91 @@
+// time: the dearest places of a whole recorded walk
+type Stop struct { step int dir int ms float }
+type TimeOut struct { ok bool walk string stops int over int budget_ms float worst []Stop log string }
+func time_walks(c, p, views, every, top) {
+    done := []string{}
+    for _, v := range views {
+        w := v.walk
+        if w == "" { w = p.walk }
+        seen := false
+        for _, d := range done { if d == w { seen = true } }
+        if seen { continue }
+        done = append(done, w)
+        time_walk(c, p, w, every, top)
+    }
+}
+func time_walk(c, p, walk, every, top) {
+    if c.time.cmd == "" { fail(85, "bad_config", "no time.cmd in " + g_cfg_path, "add it") }
+    dir := out_dir(p.name)
+    eprintln("timing " + walk + "...")
+    code, out := run_in_root(env_prefix(c, p) + "WALK=" + q(walk) + " EVERY=" + str(every) + " sh -c " + q(c.time.cmd))
+    log := dir + "/time-" + walk + ".log"
+    write_file(log, out)
+    if code == 75 || contains(out, "PC busy") { fail(100, "pc_busy", trim(error_lines_of(out, "busy")), "run again later, or set WAIT=seconds") }
+    all := []Stop{}
+    stops := 0
+    for _, l := range lines_of(out) {
+        f := split(trim(l), " ")
+        if len(f) >= 6 && f[0] == "step" {
+            stops = stops + 1
+            k := 0
+            while k < 4 {
+                all = append(all, Stop{parse_int(f[1]), k, float(parse_int(f[2 + k])) / 100.0})
+                k = k + 1
+            }
+        }
+    }
+    if stops == 0 { fail(103, "time_failed", "no times came back (exit " + str(code) + "):\n" + tail_lines(out, 4), "is the build on the PC? run `coulisse shot " + p.name + " --build` first. log: " + log) }
+    over := 0
+    for _, s := range all { if s.ms > c.budget_ms { over = over + 1 } }
+    sorted := sort_by(all, func(x, y) { return x.ms > y.ms })
+    worst := []Stop{}
+    i := 0
+    while i < len(sorted) && i < top {
+        worst = append(worst, sorted[i])
+        i = i + 1
+    }
+    if g_json {
+        println(json(TimeOut{true, walk, stops, over, c.budget_ms, worst, log}))
+        return
+    }
+    println(walk + ": " + str(stops) + " stops x 4 directions, " + str(over) + " views over " + f1(c.budget_ms) + " ms. dearest:")
+    names := []string{"ahead", "right", "back", "left"}
+    for _, s := range worst { println("  step " + str(s.step) + " " + names[s.dir] + " " + f1(s.ms) + " ms") }
+}
+func cmd_time(a, explicit) {
+    place := ""
+    walk := ""
+    every := 1500
+    top := 5
+    build := false
+    i := 0
+    while i < len(a) {
+        x := a[i]
+        if x == "--every" {
+            every = parse_int(flag_value(a, i))
+            i = i + 1
+        }
+        else if x == "--top" {
+            top = parse_int(flag_value(a, i))
+            i = i + 1
+        }
+        else if x == "--along" || x == "--walk" {
+            walk = flag_value(a, i)
+            i = i + 1
+        }
+        else if x == "--build" { build = true }
+        else if has_prefix(x, "--") { fail(80, "usage", "unknown flag " + x, "coulisse help") }
+        else if place == "" { place = x }
+        else { walk = x }
+        i = i + 1
+    }
+    if place == "" { fail(80, "usage", "time needs a place", "coulisse time PLACE [WALK]") }
+    c := load_config(explicit)
+    p := find_place(c, place)
+    if walk == "" { walk = p.walk }
+    dir := out_dir(place)
+    if build { do_build(c, p, dir) }
+    // the draw script with no views only sends what changed (and the walks) to the PC
+    draw_group(c, p, dir, "", []string{}, []string{})
+    time_walk(c, p, walk, every, top)
+}

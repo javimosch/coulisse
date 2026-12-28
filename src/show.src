@@ -1,0 +1,421 @@
+// src: one function, macro or constant in short lines; a list; where a name is used
+type Line struct { n int depth int text string }
+type Found struct { file string name string kind string line int end int lines []Line }
+func WIDE() (w) { w = 110 }
+// Lines of an item. The code between two breaks is copied from the file unchanged, so any printed line can be searched for or edited as it stands.
+func unfold(f, it, comments) (out) {
+    out = []Line{}
+    src := f.src
+    long := long_lines(src)
+    brace := []string{}
+    paren := 0
+    cur_a := 0 - 1
+    cur_b := 0
+    cur_line := 0
+    cur_depth := 0
+    force := false
+    i := it.first
+    while i <= it.last {
+        t := f.toks[i]
+        if t.kind == 4 && !comments {
+            force = force || has_prefix(text(src, t), "//")
+            i = i + 1
+            continue
+        }
+        s := ""
+        if t.kind == 2 { s = text(src, t) }
+        depth := 0
+        for _, k := range brace { if k != "n" { depth = depth + 1 } }
+        brk := force || t.nl > 0
+        force = false
+        inline := len(brace) > 0 && brace[len(brace) - 1] == "n"
+        if s == "}" && !inline && len(brace) > 0 && brace[len(brace) - 1] == "b" && has(long, t.line) { brk = true }
+        if t.kind == 5 { brk = true }
+        if cur_a >= 0 && brk {
+            out = append(out, Line{cur_line, cur_depth, substr(src, cur_a, cur_b)})
+            cur_a = 0 - 1
+        }
+        if cur_a < 0 {
+            cur_a = t.a
+            cur_line = t.line
+            cur_depth = depth
+            if s == "}" && !inline && depth > 0 { cur_depth = depth - 1 }
+        }
+        cur_b = t.b
+        if t.kind == 5 { force = true }
+        is_long := has(long, t.line)
+        if s == "(" || s == "[" { paren = paren + 1 }
+        if s == ")" || s == "]" { paren = paren - 1 }
+        if s == "{" {
+            p := prev_code(f.toks, i)
+            before := ""
+            if p >= 0 { before = text(src, f.toks[p]) }
+            kind := "i"
+            if f.mfl { if t.sp > 0 || before == ")" { kind = "b" } }
+            else if before == ")" || before == "else" || before == "do" || before == ";" || before == "{" || before == "}" { kind = "b" }
+            else if i == it.body { kind = "s" }
+            if inline || (kind == "b" && i != it.body && short_block(f, i, it.last)) { kind = "n" }
+            brace = append(brace, kind)
+            if is_long && (kind == "b" || kind == "s") { force = true }
+        }
+        if s == "}" && len(brace) > 0 {
+            k := brace[len(brace) - 1]
+            brace = brace[:len(brace) - 1]
+            if is_long && k == "b" {
+                nx := next_code(f.toks, i)
+                if nx <= it.last {
+                    w := text(src, f.toks[nx])
+                    if w != "else" && w != ";" && w != "," && w != ")" && w != "while" { force = true }
+                }
+            }
+            if is_long && k == "n" && len(brace) > 0 && brace[len(brace) - 1] != "n" {
+                nx := next_code(f.toks, i)
+                if nx <= it.last {
+                    w := text(src, f.toks[nx])
+                    if w != "else" && w != ";" && w != "," && w != ")" { force = true }
+                }
+            }
+        }
+        if s == ";" && paren <= 0 && is_long && !(len(brace) > 0 && brace[len(brace) - 1] == "n") { force = true }
+        i = i + 1
+    }
+    if cur_a >= 0 { out = append(out, Line{cur_line, cur_depth, substr(src, cur_a, cur_b)}) }
+    out = wrap(out)
+}
+func long_lines(src) (m) {
+    m = make(map[int]bool)
+    n := 1
+    for _, l := range split(src, "\n") {
+        if len(l) > WIDE() { m[n] = true }
+        n = n + 1
+    }
+}
+func short_block(f, i, last) (r) {
+    d := 0
+    j := i
+    while j <= last {
+        t := f.toks[j]
+        if t.line != f.toks[i].line || t.a - f.toks[i].a > 80 { return false }
+        if t.kind == 2 {
+            s := text(f.src, t)
+            if s == "{" { d = d + 1 }
+            if s == "}" {
+                d = d - 1
+                if d == 0 { return true }
+            }
+        }
+        j = j + 1
+    }
+    r = false
+}
+// cuts what is still wide, only at a space
+func wrap(lines) (out) {
+    out = []Line{}
+    for _, l := range lines {
+        t := l.text
+        depth := l.depth
+        first := true
+        while len(t) > WIDE() + 10 && !has_prefix(t, "//") {
+            cut := best_cut(t)
+            c := index(t, "//")
+            if c > 0 && cut > c { cut = c }
+            if cut <= 0 { break }
+            out = append(out, Line{l.n, depth, trim(substr(t, 0, cut))})
+            t = trim(substr(t, cut, len(t)))
+            if first { depth = depth + 2 }
+            first = false
+        }
+        out = append(out, Line{l.n, depth, t})
+    }
+}
+func best_cut(t) (cut) {
+    w := WIDE()
+    head := substr(t, 0, w)
+    for _, sep := range []string{"; ", ", ", " && ", " || ", " ? ", " : ", " + ", " - ", " = ", " "} {
+        best := 0 - 1
+        from := 0
+        while true {
+            k := index(substr(head, from, w), sep)
+            if k < 0 { break }
+            best = from + k
+            from = from + k + 1
+        }
+        if best > w / 3 { return best + len(sep) }
+    }
+    cut = 0 - 1
+}
+func render(lines) (r) {
+    out := []string{}
+    last := 0
+    for _, l := range lines {
+        ind := ""
+        k := 0
+        while k < l.depth {
+            ind = ind + " "
+            k = k + 1
+        }
+        if l.n != last { out = append(out, str(l.n) + ": " + ind + l.text) } else { out = append(out, " " + ind + l.text) }
+        last = l.n
+    }
+    r = join(out, "\n")
+}
+func grep_lines(lines, needle, around) (r) {
+    keep := make(map[int]bool)
+    i := 0
+    while i < len(lines) {
+        if contains(lines[i].text, needle) {
+            k := i - around
+            while k <= i + around {
+                if k >= 0 && k < len(lines) { keep[k] = true }
+                k = k + 1
+            }
+        }
+        i = i + 1
+    }
+    r = []Line{}
+    j := 0
+    while j < len(lines) {
+        if has(keep, j) { r = append(r, lines[j]) }
+        j = j + 1
+    }
+}
+func has_name(it, name) (r) {
+    for _, n := range it.names { if n == name { return true } }
+    r = false
+}
+func clip(s, n) (r) {
+    r = trim(replace(replace(s, "\n", " "), "\t", " "))
+    if len(r) > n { r = substr(r, 0, n - 1) + "~" }
+}
+func signature(f, it) (r) {
+    stop := f.toks[it.last].b
+    j := it.first
+    while j <= it.last {
+        if f.toks[j].kind == 2 {
+            s := text(f.src, f.toks[j])
+            if s == "{" && (it.kind == "func" || it.kind == "struct" || it.kind == "block" || it.kind == "type") {
+                stop = f.toks[j].a
+                break
+            }
+            if s == "=" && it.kind == "var" {
+                stop = f.toks[j].a
+                break
+            }
+        }
+        j = j + 1
+    }
+    r = substr(f.src, f.toks[it.first].a, stop)
+    if stop - f.toks[it.first].a > 400 { r = substr(r, 0, 400) }
+    r = clip(r, 100)
+}
+func comment_of(f, it) (r) {
+    r = ""
+    if it.doc >= 0 && f.toks[it.doc].kind == 4 { r = text(f.src, f.toks[it.doc]) } else {
+        j := it.first
+        while j <= it.last + 1 && j < len(f.toks) && f.toks[j].line <= it.line {
+            if f.toks[j].kind == 4 {
+                r = text(f.src, f.toks[j])
+                break
+            }
+            j = j + 1
+        }
+    }
+    if r == "" { return }
+    while has_prefix(r, "/") || has_prefix(r, "*") || has_prefix(r, " ") || has_prefix(r, "-") { r = substr(r, 1, len(r)) }
+    r = split(r, "\n")[0]
+    r = clip(replace(r, "*/", ""), 70)
+}
+type Listed struct { line int kind string name string signature string comment string }
+type ListOut struct { file string items []Listed }
+func list_items(path, kind, match) (out) {
+    f := read_source(path)
+    out = []Listed{}
+    for _, it := range f.items {
+        if it.kind == "pp" || it.kind == "other" { continue }
+        if kind != "" && it.kind != kind { continue }
+        sig := signature(f, it)
+        if match != "" && !contains(to_lower(sig), to_lower(match)) && !contains(to_lower(it.name), to_lower(match)) { continue }
+        if (it.kind == "struct" || it.kind == "block") && len(it.names) > 0 && !contains(sig, it.names[len(it.names) - 1]) { sig = sig + " {} " + join(it.names, " ") }
+        out = append(out, Listed{it.line, it.kind, it.name, sig, comment_of(f, it)})
+    }
+}
+// one file, or every source file under a folder (those with nothing to show are left out)
+func src_list(target, kind, match) {
+    all := []ListOut{}
+    for _, p := range source_paths(target) {
+        out := list_items(p, kind, match)
+        if len(out) > 0 || !is_dir(target) { all = append(all, ListOut{p, out}) }
+    }
+    if g_json {
+        if is_dir(target) { println(json(all)) } else { println(json(all[0])) }
+        return
+    }
+    for _, one := range all { print_list(one.file, one.items) }
+}
+func print_list(path, out) {
+    println(path + " (" + str(len(out)) + ")")
+    for _, x := range out {
+        l := str(x.line) + ": " + x.signature
+        if x.comment != "" { l = l + "  // " + x.comment }
+        println(l)
+    }
+}
+type FuncOut struct { ok bool name string matches []Found more []string }
+func src_func(target, name, needle, around, comments) {
+    found := []Found{}
+    more := []string{}
+    near := []string{}
+    paths := source_paths(target)
+    for _, p := range paths {
+        s := read_file(p)
+        if !contains(s, name) {
+            if len(paths) > 1 { continue }
+        }
+        f := read_source(p)
+        for _, it := range f.items {
+            if has_name(it, name) && it.kind != "proto" {
+                if len(found) < 3 {
+                    lines := unfold(f, it, comments)
+                    if needle != "" { lines = grep_lines(lines, needle, around) }
+                    found = append(found, Found{p, name, it.kind, it.line, it.end, lines})
+                } else { more = append(more, p + ":" + str(it.line)) }
+            } else {
+                for _, n := range it.names { if len(near) < 8 && contains(to_lower(n), to_lower(name)) { near = append(near, n) } }
+            }
+        }
+    }
+    if len(found) == 0 {
+        hint := "coulisse src " + target + " --list, or --uses " + name
+        if len(near) > 0 { hint = "did you mean: " + join(near, " ") }
+        fail(92, "not_found", "no function, macro or constant '" + name + "' in " + target, hint)
+    }
+    if g_json {
+        println(json(FuncOut{true, name, found, more}))
+        return
+    }
+    for _, x := range found {
+        println("== " + x.file + ":" + str(x.line) + "-" + str(x.end) + " " + x.kind)
+        if len(x.lines) == 0 { println("(no line in it contains '" + needle + "')") } else { println(render(x.lines)) }
+    }
+    if len(more) > 0 { println("also defined at: " + join(more, " ")) }
+}
+type Hit struct { file string line int in string text string }
+type UsesOut struct { ok bool name string total int hits []Hit }
+func word_at(s, name, from) (k) {
+    k = from
+    n := len(name)
+    total := len(s)
+    b := bytes(s)
+    while k < total {
+        j := index(substr(s, k, total), name)
+        if j < 0 { return 0 - 1 }
+        k = k + j
+        before := k > 0 && is_word(byte_at(b, k - 1))
+        after := k + n < total && is_word(byte_at(b, k + n))
+        if !before && !after { return }
+        k = k + 1
+    }
+    k = 0 - 1
+}
+func src_uses(target, name, limit) {
+    hits := []Hit{}
+    total := 0
+    for _, p := range source_paths(target) {
+        s := read_file(p)
+        if word_at(s, name, 0) < 0 { continue }
+        f := read_source(p)
+        ln := 1
+        for _, l := range split(s, "\n") {
+            k := word_at(l, name, 0)
+            while k >= 0 {
+                total = total + 1
+                a := k - 35
+                if a < 0 { a = 0 }
+                b := a + 80
+                if b > len(l) { b = len(l) }
+                if len(hits) < limit { hits = append(hits, Hit{p, ln, inside(f, ln, l, k), trim(substr(l, a, b))}) }
+                k = word_at(l, name, b)
+            }
+            ln = ln + 1
+        }
+    }
+    if total == 0 { fail(92, "not_found", "'" + name + "' is not used in " + target, "names are matched as whole words, case included") }
+    if g_json {
+        println(json(UsesOut{true, name, total, hits}))
+        return
+    }
+    last := ""
+    for _, h := range hits {
+        if h.file != last { println("== " + h.file) }
+        last = h.file
+        where := ""
+        if h.in != "" { where = " [" + h.in + "]" }
+        println(str(h.line) + where + ": " + h.text)
+    }
+    if total > len(hits) { println("... " + str(total - len(hits)) + " more (--limit N)") }
+}
+// the name of the definition a place is in
+func inside(f, ln, l, k) (r) {
+    r = ""
+    for _, it := range f.items {
+        if ln >= it.line && ln <= it.end && it.name != "" { r = it.name }
+        if it.line > ln { return }
+    }
+}
+func cmd_src(a) {
+    target := ""
+    fname := ""
+    uses := ""
+    needle := ""
+    kind := ""
+    match := ""
+    list := false
+    comments := true
+    around := 1
+    limit := 30
+    i := 0
+    while i < len(a) {
+        x := a[i]
+        if x == "--func" {
+            fname = flag_value(a, i)
+            i = i + 1
+        }
+        else if x == "--uses" {
+            uses = flag_value(a, i)
+            i = i + 1
+        }
+        else if x == "--grep" {
+            needle = flag_value(a, i)
+            i = i + 1
+        }
+        else if x == "--around" {
+            around = parse_int(flag_value(a, i))
+            i = i + 1
+        }
+        else if x == "--kind" {
+            kind = flag_value(a, i)
+            i = i + 1
+        }
+        else if x == "--match" {
+            match = flag_value(a, i)
+            i = i + 1
+        }
+        else if x == "--limit" {
+            limit = parse_int(flag_value(a, i))
+            i = i + 1
+        }
+        else if x == "--list" { list = true }
+        else if x == "--no-comments" { comments = false }
+        else if has_prefix(x, "--") { fail(80, "usage", "unknown flag " + x, "coulisse help") }
+        else if target == "" { target = x }
+        else { fail(80, "usage", "one FILE or DIR only, got also " + x, "coulisse src DIR --func NAME") }
+        i = i + 1
+    }
+    if target == "" { target = "." }
+    if fname != "" { src_func(target, fname, needle, around, comments) }
+    else if uses != "" { src_uses(target, uses, limit) }
+    else if list {
+        src_list(target, kind, match)
+    }
+    else { fail(80, "usage", "src needs --func NAME, --list or --uses NAME", "coulisse help") }
+}

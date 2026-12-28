@@ -1,0 +1,348 @@
+// shot: build if asked, wait for the PC (inside the repo's script), draw, sheet, numbers
+type Shot struct { view string ms float over bool file string lum int rgb string empty bool why string ref string ref_lum int ref_rgb string grid []string ref_grid []string }
+type ShotOut struct { ok bool place string built_s float draw_s float budget_ms float size string shots []Shot sheet string dir string }
+func run_in_root(cmd) (code, out) {
+    c, o, e := exec("cd " + q(g_root) + " && " + cmd + " 2>&1")
+    code = c
+    out = o + e
+}
+func tail_lines(s, n) (r) {
+    ls := lines_of(trim(s))
+    a := len(ls) - n
+    if a < 0 { a = 0 }
+    out := []string{}
+    while a < len(ls) {
+        l := ls[a]
+        if len(l) > 200 { l = substr(l, 0, 200) }
+        out = append(out, l)
+        a = a + 1
+    }
+    r = join(out, "\n")
+}
+func error_lines(s, n) (r) {
+    out := []string{}
+    for _, l := range lines_of(s) {
+        low := to_lower(l)
+        if contains(low, "error") || contains(low, "not built") || contains(low, "failed") {
+            x := l
+            if len(x) > 200 { x = substr(x, 0, 200) }
+            out = append(out, x)
+        }
+        if len(out) >= n { break }
+    }
+    r = join(out, "\n")
+    if r == "" { r = tail_lines(s, n) }
+}
+func do_build(c, p, dir) (secs) {
+    if c.build.cmd == "" { fail(85, "bad_config", "no build.cmd in " + g_cfg_path, "add it") }
+    eprintln("building...")
+    t := now_ms()
+    code, out := run_in_root(env_prefix(c, p) + "OUT=" + q(dir) + " sh -c " + q(c.build.cmd))
+    secs = float(now_ms() - t) / 1000.0
+    if code != 0 {
+        log := out
+        if c.build.log != "" {
+            full := read_file(dir + "/" + c.build.log)
+            if full != "" { log = full + "\n" + out }
+        }
+        if code == 75 || contains(log, "unreachable") { fail(103, "build_machine_busy", "the build machine is busy or unreachable:\n" + tail_lines(log, 3), "retry later") }
+        fail(101, "build_failed", "\n" + error_lines(log, 8), "full log: " + dir + "/" + c.build.log)
+    }
+}
+func spec_of(c, v, walk) (s) {
+    s = c.draw.spec
+    if s == "" { s = "{walk}:{step}:{turn}:{pitch}" }
+    s = replace(s, "{walk}", walk)
+    s = replace(s, "{step}", str(v.step))
+    s = replace(s, "{turn}", str(v.turn))
+    s = replace(s, "{pitch}", str(v.pitch))
+}
+// removes our own earlier pictures on the PC, so that an old one is never taken for a new one
+func forget_on_pc(c, p, files) {
+    if c.pc.ssh == "" || c.pc.dir == "" || len(files) == 0 { return }
+    dir := replace(c.pc.dir, "{PCDIR}", env_get(c, p, "PCDIR"))
+    parts := []string{}
+    for _, f := range files { parts = append(parts, "del /q " + dir + "\\" + f + " 2>nul") }
+    _, _, _ := exec("timeout 30 ssh -o ConnectTimeout=10 " + c.pc.ssh + " " + q(join(parts, " & ")) + " >/dev/null 2>&1")
+}
+func draw_group(c, p, dir, at, specs, files) (times) {
+    forget_on_pc(c, p, files)
+    args := ""
+    for _, s := range specs { args = args + " " + q(s) }
+    pre := env_prefix(c, p) + "OUT=" + q(dir) + " "
+    if at != "" { pre = pre + "AT=" + q(at) + " " }
+    cmd := replace(c.draw.cmd, "$SPECS", args)
+    code, out := run_in_root(pre + "sh -c " + q(cmd))
+    write_file(dir + "/draw-" + str(now_ms()) + ".log", out)
+    if code == 75 || contains(out, "PC busy") { fail(100, "pc_busy", trim(error_lines_of(out, "busy")), "somebody else holds the test PC; run again later, or set WAIT=seconds") }
+    if code != 0 { fail(103, "draw_failed", "\n" + tail_lines(out, 5), "logs in " + dir) }
+    times = []float{}
+    for _, l := range lines_of(out) {
+        i := index(l, " ms a picture")
+        if i > 0 {
+            head := substr(l, 0, i)
+            parts := split(head, " ")
+            times = append(times, parse_float(parts[len(parts) - 1]))
+        }
+    }
+}
+func error_lines_of(s, word) (r) {
+    r = ""
+    for _, l := range lines_of(s) {
+        if contains(l, word) { r = r + l + "\n" }
+    }
+}
+func make_sheet(dir, shots, beside) (path) {
+    path = dir + "/sheet.jpg"
+    remove(path)
+    args := ""
+    for _, sh := range shots {
+        f := sh.file
+        label := sh.view
+        if sh.empty {
+            f = "null:"
+            label = sh.view + " EMPTY"
+        }
+        args = args + " -label " + q(label + "  " + f1(sh.ms) + " ms") + " " + q(f)
+        if beside {
+            if sh.ref != "" {
+                args = args + " -label " + q(sh.view + " reference") + " " + q(sh.ref)
+            } else {
+                args = args + " -label '' null:"
+            }
+        }
+    }
+    cols := "1x"
+    width := "1100x"
+    if beside {
+        cols = "2x"
+        width = "960x540"
+    }
+    code, _, err := exec("montage" + args + " -pointsize 20 -tile " + cols + " -geometry " + width + "+3+3 -quality 88 " + q(path))
+    if code != 0 || file_size(path) <= 0 { code, _, err = exec("montage" + replace(args, "-label", "-set comment") + " -tile " + cols + " -geometry " + width + "+3+3 -quality 88 " + q(path)) }
+    if file_size(path) <= 0 {
+        eprintln("sheet failed: " + tail_lines(err, 2))
+        path = ""
+    }
+}
+func out_dir(place) (d) {
+    d = env("HOME") + "/.cache/coulisse/" + base(g_root) + "/" + place
+    system("mkdir -p " + q(d))
+}
+func cmd_shot(a, explicit) {
+    place := ""
+    names := []string{}
+    build := false
+    refs := false
+    times := false
+    colour := false
+    beside := ""
+    at := ""
+    step := 0 - 1
+    turn := ""
+    pitch := ""
+    walk := ""
+    dir := ""
+    i := 0
+    while i < len(a) {
+        x := a[i]
+        if x == "--build" { build = true }
+        else if x == "--ref" { refs = true }
+        else if x == "--times" { times = true }
+        else if x == "--colour" || x == "--color" { colour = true }
+        else if x == "--beside" {
+            beside = expand(flag_value(a, i))
+            refs = true
+            i = i + 1
+        }
+        else if x == "--at" {
+            at = flag_value(a, i)
+            i = i + 1
+        }
+        else if x == "--step" {
+            step = parse_int(flag_value(a, i))
+            i = i + 1
+        }
+        else if x == "--turn" {
+            turn = flag_value(a, i)
+            i = i + 1
+        }
+        else if x == "--pitch" {
+            pitch = flag_value(a, i)
+            i = i + 1
+        }
+        else if x == "--walk" {
+            walk = flag_value(a, i)
+            i = i + 1
+        }
+        else if x == "--out" {
+            dir = flag_value(a, i)
+            i = i + 1
+        }
+        else if has_prefix(x, "--") { fail(80, "usage", "unknown flag " + x, "coulisse help") }
+        else if place == "" { place = x }
+        else { names = append(names, x) }
+        i = i + 1
+    }
+    if place == "" { fail(80, "usage", "shot needs a place", "coulisse views") }
+    c := load_config(explicit)
+    p := find_place(c, place)
+    views := []View{}
+    if at != "" || step >= 0 || turn != "" || pitch != "" || walk != "" {
+        // a view given on the command line: starts from the named view, else from the first
+        v := p.views[0]
+        if len(names) > 0 { v = find_view(p, names[0]) } else {
+            v.name = "custom"
+            v.at = ""
+            v.ref = ""
+        }
+        if at != "" { v.at = at }
+        if step >= 0 { v.step = step }
+        if turn != "" { v.turn = parse_float(turn) }
+        if pitch != "" { v.pitch = parse_float(pitch) }
+        if walk != "" { v.walk = walk }
+        views = append(views, v)
+    } else if len(names) == 0 {
+        views = p.views
+    } else {
+        for _, n := range names { views = append(views, find_view(p, n)) }
+    }
+    if dir == "" { dir = out_dir(place) } else {
+        system("mkdir -p " + q(dir))
+        _, o, _ := exec("cd " + q(dir) + " && pwd")
+        dir = trim(o)
+    }
+    built := 0.0
+    if build { built = do_build(c, p, dir) }
+    // one hold of the PC for all views that start at the same spot
+    ats := []string{}
+    for _, v := range views {
+        seen := false
+        for _, prev := range ats { if prev == v.at { seen = true } }
+        if !seen { ats = append(ats, v.at) }
+    }
+    eprintln("drawing " + str(len(views)) + "...")
+    t := now_ms()
+    shots := []Shot{}
+    for _, spot := range ats {
+        specs := []string{}
+        files := []string{}
+        group := []View{}
+        for _, v := range views {
+            if v.at != spot { continue }
+            w := v.walk
+            if w == "" { w = p.walk }
+            s := spec_of(c, v, w)
+            specs = append(specs, s)
+            files = append(files, replace(s, ":", "_") + ".png")
+            group = append(group, v)
+        }
+        for _, f := range files { remove(dir + "/" + f) }
+        ms := draw_group(c, p, dir, spot, specs, files)
+        k := 0
+        m := 0
+        for _, v := range group {
+            path := dir + "/" + v.name + ".png"
+            remove(path)
+            rename(dir + "/" + files[k], path)
+            g := grid_of(path)
+            time := 0.0
+            if !g.empty && m < len(ms) {
+                time = ms[m]
+                m = m + 1
+            }
+            ref := ""
+            if refs {
+                ref = beside
+                if ref == "" && v.ref != "" {
+                    ref = expand(v.ref)
+                    if !has_prefix(ref, "/") { ref = g_root + "/" + ref }
+                }
+            }
+            one := Shot{v.name, time, time > c.budget_ms, path, g.lum, g.rgb, g.empty, g.why, ref, 0, "", []string{}, []string{}}
+            if g.ok { one.grid = g.cells }
+            if ref != "" {
+                rg := grid_of(ref)
+                if !rg.ok {
+                    eprintln("reference not readable: " + ref)
+                    one.ref = ""
+                } else {
+                    one.ref_lum = rg.lum
+                    one.ref_rgb = rg.rgb
+                    one.ref_grid = rg.cells
+                }
+            }
+            shots = append(shots, one)
+            k = k + 1
+        }
+    }
+    drawn := float(now_ms() - t) / 1000.0
+    sheet := make_sheet(dir, shots, refs)
+    empties := 0
+    for _, sh := range shots { if sh.empty { empties = empties + 1 } }
+    size := env_get(c, p, "SIZE")
+    if g_json {
+        println(json(ShotOut{empties == 0, place, built, drawn, c.budget_ms, size, shots, sheet, dir}))
+    } else {
+        head := place + ": drew " + str(len(shots) - empties) + "/" + str(len(shots)) + " at " + size + " in " + f1(drawn) + " s"
+        if build { head = place + ": built in " + f1(built) + " s; drew " + str(len(shots) - empties) + "/" + str(len(shots)) + " at " + size + " in " + f1(drawn) + " s" }
+        println(head)
+        for _, sh := range shots {
+            l := " " + pad(sh.view, 8) + " " + f1(sh.ms) + " ms"
+            if sh.over { l = l + " OVER " + f1(c.budget_ms) }
+            if sh.ms == 0.0 { l = " " + pad(sh.view, 8) + " no time printed" }
+            if sh.empty { l = " " + pad(sh.view, 8) + " EMPTY: " + sh.why } else {
+                l = l + "  lum " + str(sh.lum) + " rgb " + sh.rgb
+                if sh.ref != "" { l = l + "  | ref lum " + str(sh.ref_lum) + " rgb " + sh.ref_rgb }
+            }
+            println(l)
+            if !sh.empty && (colour || sh.ref != "") {
+                println("   4x3 pic " + grid_row(sh.grid))
+                if sh.ref != "" { println("   4x3 ref " + grid_row(sh.ref_grid)) }
+            }
+        }
+        if sheet != "" { println("sheet: " + sheet) }
+    }
+    if empties > 0 { fail(102, "picture_empty", str(empties) + " of " + str(len(shots)) + " pictures are empty", "draw logs in " + dir + "; did the program start (missing file, shader error)?") }
+    if times { time_walks(c, p, views, 1500, 5) }
+}
+func grid_row(g) (r) {
+    r = ""
+    i := 0
+    while i < len(g) {
+        if i > 0 {
+            r = r + " "
+            if i % 4 == 0 { r = r + "/ " }
+        }
+        r = r + g[i]
+        i = i + 1
+    }
+}
+func find_view(p, name) (v) {
+    names := []string{}
+    for _, x := range p.views {
+        if x.name == name { return x }
+        names = append(names, x.name)
+    }
+    fail(92, "no_view", "no view '" + name + "' in " + p.name, "views: " + join(names, " "))
+    v = p.views[0]
+}
+func cmd_views(a, explicit) {
+    c := load_config(explicit)
+    if g_json {
+        println(json(c.places))
+        return
+    }
+    println("config: " + g_cfg_path)
+    for _, p := range c.places {
+        if len(a) > 0 && a[0] != p.name { continue }
+        println(p.name + " (walk " + p.walk + ")")
+        for _, v := range p.views {
+            l := "  " + pad(v.name, 8) + " at " + v.at
+            if v.at == "" { l = "  " + pad(v.name, 8) + " walk start" }
+            l = l + " step " + str(v.step) + " turn " + str(v.turn) + " pitch " + str(v.pitch)
+            if v.ref != "" { l = l + " ref " + base(v.ref) }
+            println(l)
+        }
+    }
+}

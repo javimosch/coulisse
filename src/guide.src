@@ -1,0 +1,73 @@
+// guide (cli-guide-spec) and help-json (cli-output-spec)
+type Cmd2 struct { name string args string does string }
+func commands() (c) {
+    c = []Cmd2{
+        Cmd2{"shot", "PLACE [VIEW...] [--build] [--ref|--beside IMG] [--at X,Z] [--step N] [--turn R] [--pitch R] [--walk NAME] [--colour] [--times] [--out DIR]", "draw the named views on the test PC: ms per picture, mean colour, one contact sheet"},
+        Cmd2{"time", "PLACE [WALK] [--every N] [--top N] [--build]", "the dearest places of a recorded walk, against the frame budget"},
+        Cmd2{"put", "FOLDER --name NAME [--exe F] [--env K=V] [--shortcut TITLE] [--wait S] [--no-start]", "install a built folder on the test PC (old one kept as NAME-before) and start it once, muted"},
+        Cmd2{"src", "[FILE|DIR] --func NAME [--grep TEXT] [--around N] [--no-comments]", "one function, macro, constant or struct in short lines with line numbers"},
+        Cmd2{"src", "FILE|DIR --list [--kind func|define|struct|var|proto] [--match TEXT]", "what a file (or each file under a folder) defines: signature and comment, one a line"},
+        Cmd2{"src", "[DIR] --uses NAME [--limit N]", "where a name is used: file, line, enclosing definition, 80 characters"},
+        Cmd2{"views", "[PLACE]", "the places and views the config names"},
+        Cmd2{"guide", "[--text]", "this text, as JSON unless --text"},
+        Cmd2{"help-json", "", "machine-readable command catalogue"}
+    }
+}
+type HelpJson struct { name string version string global_flags []string commands []Cmd2 exit_codes []string }
+func exit_codes() (e) {
+    e = []string{"0 ok", "80 wrong arguments", "85 bad config", "92 not found (file, name, place, view, config)", "100 test PC busy or a game running: try later", "101 build failed", "102 a picture is empty", "103 PC or build machine unreachable, or draw/send/start failed", "110 internal"}
+}
+func cmd_help_json() { println(json(HelpJson{"coulisse", version(), []string{"--json", "--config FILE"}, commands(), exit_codes()})) }
+func guide_text() (t) {
+    l := []string{
+        "# coulisse " + version() + " - cheap reading, looking and delivering for Vulkan scenes",
+        "",
+        "Run inside the game's git worktree. Short text by default; --json for structures.",
+        "",
+        "## Loop",
+        "1. read: coulisse src DIR --uses NAME  ->  coulisse src FILE --func NAME (add --grep TEXT for part of a long one)",
+        "2. change the code",
+        "3. look: coulisse shot PLACE --build [--ref]   (open the sheet only if the numbers leave a doubt)",
+        "4. before delivery: coulisse time PLACE WALK --build ; coulisse put FOLDER --name NAME",
+        "",
+        "## Commands"
+    }
+    for _, c := range commands() { l = append(l, "coulisse " + c.name + " " + c.args + "\n    " + c.does) }
+    more := []string{
+        "",
+        "## Reading code",
+        "Printed code is copied from the file, only line breaks and indent are added: any one printed line (without its number and indent) is exact text to search for or to edit.",
+        "'123: ' is the line in the file; lines without a number belong to the number above. Never read a whole shader or C file with cat or grep: lines there run to thousands of characters.",
+        "GLSL (.glsl .vert .frag .comp), C (.h .h.in .c), Machin (.src). A single file of another kind (.js) can be named and is read as C; folder searches skip it. Folders named build, out, vendor, third_party, node_modules and hidden ones are skipped.",
+        "",
+        "## Pictures",
+        "shot prints per view: ms per picture (OVER n when above the budget), mean brightness 'lum' 0-255 and 'rgb'; with a reference also a 4x3 grid of mean colours (rows top to bottom, split by /), picture then reference: correct colours from these numbers without opening a picture.",
+        "Views and places are in .coulisse.json. An own spot: --at X,Z --turn R (radians) --pitch R --step N.",
+        "The PC is shared: the lock is waited for, never forced; a running game is never closed. Exit 100 means try later.",
+        "Run long commands in the background rather than under a short timeout.",
+        "",
+        "## Config .coulisse.json (in the game's repo; found in this worktree, else in any other worktree of the repo)",
+        "build.cmd, build.log; draw.cmd, draw.spec; time.cmd; pc.ssh, pc.dir ({PCDIR}); put.root, put.desktop, put.lock, put.games[], put.skip[] (file names not to send), put.start_env[], put.idle_s; budget_ms; env[];",
+        "places[]: name, walk, env[], views[]: name, walk, step, turn, pitch, at, ref.",
+        "",
+        "## The three scripts (the repo's own; run from its root with sh -c)",
+        "All get the config's env[] (your own variables win), JOB and PCDIR. Exit 75, or a line with 'PC busy', means: try later.",
+        "build.cmd: gets OUT. Build into it. Non-zero exit = failed; lines with 'error' from OUT/<build.log> are shown.",
+        "draw.cmd: gets OUT, AT (may be unset) and, where the text says $SPECS, one word per view from draw.spec (default {walk}:{step}:{turn}:{pitch}).",
+        "          For each word write OUT/<word with ':' as '_'>.png, and print one line holding 'N ms a picture' per picture, in the same order. No words: only send the build.",
+        "time.cmd: gets WALK and EVERY. Print lines 'step N A B C D': the time ahead, right, back, left in 1/100 ms.",
+        "",
+        "## Lock",
+        "coulisse has no lock or queue of its own. If the test PC is shared, put.lock names your script: 'take|free NAME' and 'who', printing 'yours' when taken. put takes it itself; shot and time leave it to your scripts.",
+        "",
+        "## Exit codes"
+    }
+    for _, x := range more { l = append(l, x) }
+    for _, e := range exit_codes() { l = append(l, e) }
+    t = join(l, "\n")
+}
+type Guide struct { guide string version string }
+func cmd_guide(a) {
+    if len(a) > 0 && a[0] == "--text" { println(guide_text()) }
+    else { println(json(Guide{guide_text(), version()})) }
+}

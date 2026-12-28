@@ -1,0 +1,247 @@
+// put: a built folder onto the test PC beside the others, the old one kept as NAME-before, started once
+type Put struct { root string desktop string lock string local_lock string games []string skip []string start_env []string idle_s int }
+type PutOut struct { ok bool folder string before string files int differ int started bool window_ms int said string put_s float }
+func PS() (p) { p = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" }
+func ssh_run(c, cmd, secs) (code, out) {
+    o := ""
+    e := ""
+    code, o, e = exec("timeout " + str(secs) + " ssh -o BatchMode=yes -o ConnectTimeout=10 " + c.pc.ssh + " " + q(cmd) + " </dev/null")
+    out = o + e
+}
+func ssh_quiet(c, cmd, secs) { _, _ := ssh_run(c, cmd, secs) }
+func ps_run(c, script, secs) (code, out) {
+    f := env("HOME") + "/.cache/coulisse/ps-" + str(now_ms()) + ".ps1"
+    write_file(f, script)
+    code, out = ssh_run(c, "if not exist " + c.put.root + "\\coulisse-tmp mkdir " + c.put.root + "\\coulisse-tmp", 30)
+    sc, _, se := exec("scp -q -o BatchMode=yes " + q(f) + " " + q(c.pc.ssh + ":" + replace(c.put.root, "\\", "/") + "/coulisse-tmp/run.ps1"))
+    remove(f)
+    if sc != 0 { fail(103, "pc_unreachable", "cannot copy to the PC: " + trim(se), "is it on? try: ssh " + c.pc.ssh + " ver") }
+    code, out = ssh_run(c, PS() + " -NoProfile -ExecutionPolicy Bypass -File " + c.put.root + "\\coulisse-tmp\\run.ps1", secs)
+}
+func pc_lock(c, verb, who) (r) {
+    r = ""
+    if c.put.lock == "" { return }
+    _, o, _ := exec("sh " + q(expand(c.put.lock)) + " " + verb + " " + q(who))
+    r = trim(o)
+}
+func take_pc(c, who, wait) {
+    if c.put.lock == "" { return }
+    t := 0
+    while true {
+        if pc_lock(c, "take", who) == "yours" {
+            // if this process dies (a timeout, ^C), the PC is given back all the same
+            script := q(expand(c.put.lock))
+            held := pc_lock(c, "who", who)
+            _, _, _ := exec("T=$PPID; (while kill -0 $T 2>/dev/null; do sleep 3; done; [ \"$(sh " + script + " who)\" = " + q(held) + " ] && sh " + script + " free " + q(who) + ") >/dev/null 2>&1 </dev/null &")
+            return
+        }
+        if t >= wait { fail(100, "pc_busy", "PC busy: " + pc_lock(c, "who", who), "run again later, or --wait SECONDS") }
+        sleep(5000)
+        t = t + 5
+    }
+}
+func free_and_fail(c, who, code, typ, msg, hint) {
+    pc_lock(c, "free", who)
+    fail(code, typ, msg, hint)
+}
+func ps_quote(s) (r) { r = "'" + replace(s, "'", "''") + "'" }
+// names of the given programs that run there now
+func running(c, who) (r) {
+    code, out := ssh_run(c, "tasklist /fo csv /nh", 40)
+    if code != 0 { free_and_fail(c, who, 103, "pc_unreachable", "cannot look at the PC: " + tail_lines(out, 2), "is it on?") }
+    low := to_lower(out)
+    r = []string{}
+    for _, g := range c.put.games { if contains(low, "\"" + to_lower(g) + "\"") { r = append(r, g) } }
+}
+func start_script(c, dir, exe, title) (s) {
+    set := ""
+    for _, kv := range c.put.start_env {
+        i := index(kv, "=")
+        if i > 0 { set = set + "$env:" + substr(kv, 0, i) + "=" + ps_quote(substr(kv, i + 1, len(kv))) + "; " }
+    }
+    idle := c.put.idle_s
+    if idle == 0 { idle = 60 }
+    tmp := c.put.root + "\\coulisse-tmp"
+    s = "$out=" + ps_quote(tmp + "\\said.txt") + "\n"
+    s = s + "function W($t){ Add-Content $out $t }\n"
+    s = s + "Add-Type 'using System; using System.Runtime.InteropServices; public static class I { [StructLayout(LayoutKind.Sequential)] struct L { public uint s; public uint t; } [DllImport(\"user32.dll\")] static extern bool GetLastInputInfo(ref L l); public static uint Idle(){ L l=new L(); l.s=8; GetLastInputInfo(ref l); return ((uint)Environment.TickCount-l.t)/1000; } }'\n"
+    s = s + "if([I]::Idle() -lt " + str(idle) + "){ W ('busy somebody is at the PC, idle ' + [I]::Idle() + ' s'); exit }\n"
+    s = s + set + "\n"
+    s = s + "$c=[Diagnostics.Stopwatch]::StartNew()\n"
+    s = s + "try{ $p=Start-Process -FilePath " + ps_quote(dir + "\\" + exe) + " -WorkingDirectory " + ps_quote(dir) + " -PassThru -RedirectStandardOutput " + ps_quote(tmp + "\\o.txt") + " -RedirectStandardError " + ps_quote(tmp + "\\e.txt") + " }catch{ W ('no ' + $_); exit }\n"
+    s = s + "$null=$p.Handle; $w=0\n"
+    s = s + "while(-not $p.HasExited -and $c.ElapsedMilliseconds -lt 60000){ $p.Refresh(); if($p.MainWindowHandle -ne 0){ $w=$c.ElapsedMilliseconds; break }; Start-Sleep -Milliseconds 100 }\n"
+    s = s + "if($w -gt 0){ Start-Sleep 5 }\n"
+    s = s + "if($p.HasExited){ W ('no it ended by itself, code ' + $p.ExitCode + ': ' + ((Get-Content " + ps_quote(tmp + "\\o.txt") + "," + ps_quote(tmp + "\\e.txt") + " -ErrorAction SilentlyContinue | Select-Object -Last 3) -join ' / ')); exit }\n"
+    s = s + "if($w -eq 0){ W 'no no window after 60 s' } else { W ('yes ' + $w) }\n"
+    s = s + "$null=$p.CloseMainWindow(); if(-not $p.WaitForExit(8000)){ Stop-Process -Id $p.Id -Force }\n"
+    if title != "" {
+        lnk := c.put.desktop + "\\" + title + ".lnk"
+        s = s + "if($w -gt 0){ $k=" + ps_quote(lnk) + "; $ws=New-Object -ComObject WScript.Shell; if((Test-Path $k) -and $ws.CreateShortcut($k).WorkingDirectory -ne " + ps_quote(dir) + "){ W 'shortcut leads elsewhere: left alone' } else { $l=$ws.CreateShortcut($k); $l.TargetPath=" + ps_quote(dir + "\\" + exe) + "; $l.WorkingDirectory=" + ps_quote(dir) + "; $l.Save(); W 'shortcut made' } }\n"
+    }
+}
+func start_once(c, who, dir, exe, title) (started, ms, said) {
+    tmp := c.put.root + "\\coulisse-tmp"
+    f := env("HOME") + "/.cache/coulisse/start-" + str(now_ms()) + ".ps1"
+    write_file(f, start_script(c, dir, exe, title))
+    sc, _, se := exec("scp -q -o BatchMode=yes " + q(f) + " " + q(c.pc.ssh + ":" + replace(tmp, "\\", "/") + "/start.ps1"))
+    remove(f)
+    if sc != 0 { free_and_fail(c, who, 103, "pc_unreachable", "cannot copy to the PC: " + trim(se), "retry") }
+    ssh_quiet(c, "del /q " + tmp + "\\said.txt 2>nul", 30)
+    // a window needs the screen of the person logged in: a task in that session
+    task := "coulisse-start"
+    code, out := ssh_run(c, "schtasks /create /tn " + task + " /tr \"" + PS() + " -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File " + tmp + "\\start.ps1\" /sc once /st 23:59 /it /f && schtasks /run /tn " + task, 60)
+    if code != 0 { free_and_fail(c, who, 103, "start_failed", "the start task could not be made: " + tail_lines(out, 3), "is somebody logged in there?") }
+    i := 0
+    started = false
+    ms = 0
+    said = ""
+    while i < 30 {
+        sleep(4000)
+        _, o := ssh_run(c, "schtasks /query /tn " + task + " /fo csv /nh", 30)
+        if !contains(o, "Running") { break }
+        i = i + 1
+    }
+    ssh_quiet(c, "schtasks /delete /tn " + task + " /f", 30)
+    _, text := ssh_run(c, "type " + tmp + "\\said.txt", 30)
+    for _, l := range lines_of(text) {
+        t := trim(l)
+        if has_prefix(t, "yes ") {
+            started = true
+            ms = parse_int(substr(t, 4, len(t)))
+        }
+        if has_prefix(t, "no ") || has_prefix(t, "busy ") || has_prefix(t, "shortcut") { said = said + t + "; " }
+    }
+    if said == "" && !started { said = "the start script wrote nothing (nobody logged in there?)" }
+}
+func cmd_put(a, explicit) {
+    folder := ""
+    name := ""
+    exe := ""
+    title := ""
+    wait := 600
+    extra := []string{}
+    start := true
+    who := env("PCNAME")
+    if who == "" { who = "coulisse" }
+    i := 0
+    while i < len(a) {
+        x := a[i]
+        if x == "--name" {
+            name = flag_value(a, i)
+            i = i + 1
+        }
+        else if x == "--exe" {
+            exe = flag_value(a, i)
+            i = i + 1
+        }
+        else if x == "--shortcut" {
+            title = flag_value(a, i)
+            i = i + 1
+        }
+        else if x == "--wait" {
+            wait = parse_int(flag_value(a, i))
+            i = i + 1
+        }
+        else if x == "--as" {
+            who = flag_value(a, i)
+            i = i + 1
+        }
+        else if x == "--env" {
+            extra = append(extra, flag_value(a, i))
+            i = i + 1
+        }
+        else if x == "--no-start" { start = false }
+        else if has_prefix(x, "--") { fail(80, "usage", "unknown flag " + x, "coulisse help") }
+        else if folder == "" { folder = x }
+        else { fail(80, "usage", "one folder only", "coulisse put FOLDER --name NAME") }
+        i = i + 1
+    }
+    if folder == "" || name == "" { fail(80, "usage", "put needs FOLDER and --name NAME", "coulisse put desktop/build/x --name x-try") }
+    if !regex_match(name, "^[A-Za-z0-9][A-Za-z0-9._-]*$") || has_suffix(name, "-before") || has_suffix(name, "-new") { fail(80, "usage", "strange name " + name, "letters, digits, - . _ ; not ending in -before or -new") }
+    c := load_config(explicit)
+    for _, kv := range extra { c.put.start_env = append(c.put.start_env, kv) }
+    if c.put.root == "" || c.pc.ssh == "" { fail(85, "bad_config", "no put.root / pc.ssh in " + g_cfg_path, "see coulisse guide") }
+    local := folder
+    if !has_prefix(local, "/") { local = g_root + "/" + folder }
+    if !is_dir(local) { fail(92, "no_folder", "not a folder: " + local, "build first (coulisse shot PLACE --build)") }
+    if exe == "" {
+        found := []string{}
+        for _, n := range list_dir(local) { if has_suffix(n, ".exe") { found = append(found, n) } }
+        if len(found) != 1 && start { fail(80, "usage", str(len(found)) + " programs in the folder", "say which: --exe NAME.exe") }
+        if len(found) == 1 { exe = found[0] }
+    }
+    t0 := now_ms()
+    sums := env("HOME") + "/.cache/coulisse/put-" + name + ".sums"
+    system("mkdir -p " + q(env("HOME") + "/.cache/coulisse"))
+    // files that stay here: debug symbols, and what the config names (a program's own saved state, say)
+    not_find := " ! -name '*.pdb'"
+    not_tar := " --exclude='*.pdb'"
+    for _, n := range c.put.skip {
+        not_find = not_find + " ! -name " + q(n)
+        not_tar = not_tar + " --exclude=" + q(n)
+    }
+    sc, so, se := exec("cd " + q(local) + " && find . -type f" + not_find + " -exec sha256sum {} + ")
+    if sc != 0 { fail(110, "internal", "cannot checksum: " + se, "") }
+    want := make(map[string]string)
+    for _, l := range lines_of(trim(so)) { if len(l) > 68 { want[replace(substr(l, 68, len(l)), "/", "\\")] = substr(l, 0, 64) } }
+    take_pc(c, who, wait)
+    root := c.put.root
+    dir := root + "\\" + name
+    fresh := dir + "-new"
+    was := dir + "-before"
+    exes := []string{}
+    if exe != "" { exes = append(exes, exe) }
+    for _, g := range c.put.games { exes = append(exes, g) }
+    up := running(c, who)
+    if len(up) > 0 { free_and_fail(c, who, 100, "game_running", "a game runs on the PC (" + join(up, " ") + "): nothing done", "never close it; run again later") }
+    eprintln("sending " + str(len(want)) + " files...")
+    ssh_quiet(c, "if exist " + fresh + " rmdir /s /q " + fresh, 60)
+    mc, mo := ssh_run(c, "mkdir " + fresh, 30)
+    if mc != 0 { free_and_fail(c, who, 103, "pc_unreachable", "cannot make " + fresh + ": " + tail_lines(mo, 2), "is the PC on?") }
+    tc, _, te := exec("tar -C " + q(local) + not_tar + " -czf - . | timeout 600 ssh -o BatchMode=yes " + c.pc.ssh + " " + q("tar -xzf - -C " + fresh))
+    if tc != 0 { free_and_fail(c, who, 103, "send_failed", "sending failed: " + tail_lines(te, 3), "run again") }
+    // the sums there, before anything old is moved
+    hc, ho := ps_run(c, "$d=" + ps_quote(fresh) + "\nGet-ChildItem $d -Recurse -File | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLower() + ' ' + $_.FullName.Substring($d.Length+1) }\n", 300)
+    same := 0
+    for _, l := range lines_of(ho) {
+        t := trim(l)
+        if len(t) > 65 && want[substr(t, 65, len(t))] == substr(t, 0, 64) { same = same + 1 }
+    }
+    differ := len(keys(want)) - same
+    if hc != 0 || differ != 0 { free_and_fail(c, who, 103, "send_failed", str(differ) + " files differ after sending; nothing replaced: " + tail_lines(ho, 2), "run again") }
+    before := ""
+    _, ex := ssh_run(c, "if exist " + dir + " echo THERE", 30)
+    if contains(ex, "THERE") {
+        // never delete an older copy: it moves aside
+        _, ex2 := ssh_run(c, "if exist " + was + " echo THERE", 30)
+        if contains(ex2, "THERE") {
+            aside := name + "-before-" + time_format(now(), "%Y%m%d-%H%M%S")
+            rc, ro := ssh_run(c, "ren " + was + " " + aside, 30)
+            if rc != 0 { free_and_fail(c, who, 103, "rename_failed", "cannot move " + was + ": " + tail_lines(ro, 2), "is a window or program open on it?") }
+        }
+        rc, ro := ssh_run(c, "ren " + dir + " " + name + "-before", 30)
+        if rc != 0 { free_and_fail(c, who, 103, "rename_failed", "cannot move " + dir + ": " + tail_lines(ro, 2), "is a program open in it?") }
+        before = was
+    }
+    rc, ro := ssh_run(c, "ren " + fresh + " " + name, 30)
+    if rc != 0 { free_and_fail(c, who, 103, "rename_failed", "installed copy left as " + fresh + ": " + tail_lines(ro, 2), "rename it by hand") }
+    started := false
+    ms := 0
+    said := "not started (--no-start)"
+    if start && exe != "" { started, ms, said = start_once(c, who, dir, exe, title) }
+    pc_lock(c, "free", who)
+    took := float(now_ms() - t0) / 1000.0
+    if g_json {
+        println(json(PutOut{!start || started, dir, before, len(keys(want)), differ, started, ms, said, took}))
+    } else {
+        println(dir + ": " + str(len(keys(want))) + " files, all the same, in " + f1(took) + " s")
+        if before != "" { println("old one: " + before) }
+        if started { println("started: window after " + str(ms) + " ms. " + said) }
+        else { println("NOT started: " + said) }
+    }
+    if start && !started {
+        if has_prefix(said, "busy ") { fail(100, "pc_busy", "installed, but " + said, "start it later: run put again when nobody is at the PC") }
+        fail(103, "start_failed", "installed, but it did not start: " + said, "see " + root + "\\coulisse-tmp\\o.txt")
+    }
+}

@@ -1,0 +1,84 @@
+// pictures: decode, "is it empty", average colour in a 4 x 3 grid
+type Grid struct { ok bool empty bool why string w int h int lum int rgb string cells []string }
+func hex2(v) (r) {
+    d := "0123456789abcdef"
+    r = charat(d, (v / 16) % 16) + charat(d, v % 16)
+}
+func grid_of(path) (g) {
+    g = Grid{false, true, "no picture came back", 0, 0, 0, "", []string{}}
+    if file_size(path) <= 0 { return }
+    h := image_decode(read_file_bytes(path))
+    if h <= 0 {
+        g.why = "not a readable image"
+        return
+    }
+    w := image_width(h)
+    hh := image_height(h)
+    ch := image_channels(h)
+    px := image_pixels(h)
+    g.w = w
+    g.h = hh
+    tr := 0
+    tg := 0
+    tb := 0
+    n := 0
+    lo := 255
+    hi := 0
+    cy := 0
+    while cy < 3 {
+        cx := 0
+        while cx < 4 {
+            sr := 0
+            sg := 0
+            sb := 0
+            c := 0
+            y := cy * hh / 3
+            while y < (cy + 1) * hh / 3 {
+                x := cx * w / 4
+                while x < (cx + 1) * w / 4 {
+                    o := (y * w + x) * ch
+                    r := byte_at(px, o)
+                    gr := r
+                    b := r
+                    if ch >= 3 {
+                        gr = byte_at(px, o + 1)
+                        b = byte_at(px, o + 2)
+                    }
+                    l := (r * 3 + gr * 6 + b) / 10
+                    if l < lo { lo = l }
+                    if l > hi { hi = l }
+                    sr = sr + r
+                    sg = sg + gr
+                    sb = sb + b
+                    c = c + 1
+                    x = x + 4
+                }
+                y = y + 4
+            }
+            if c == 0 { c = 1 }
+            g.cells = append(g.cells, hex2(sr / c) + hex2(sg / c) + hex2(sb / c))
+            tr = tr + sr
+            tg = tg + sg
+            tb = tb + sb
+            n = n + c
+            cx = cx + 1
+        }
+        cy = cy + 1
+    }
+    image_free(h)
+    if n == 0 { n = 1 }
+    g.ok = true
+    g.lum = (tr * 3 + tg * 6 + tb) / (10 * n)
+    g.rgb = str(tr / n) + "," + str(tg / n) + "," + str(tb / n)
+    g.empty = hi - lo < 3
+    g.why = ""
+    if g.empty { g.why = "all one colour (" + g.rgb + ")" }
+}
+func grid_lines(label, g) (r) {
+    r = []string{}
+    i := 0
+    while i < 3 {
+        r = append(r, label + " " + g.cells[i * 4] + " " + g.cells[i * 4 + 1] + " " + g.cells[i * 4 + 2] + " " + g.cells[i * 4 + 3])
+        i = i + 1
+    }
+}

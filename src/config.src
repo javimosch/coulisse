@@ -1,0 +1,78 @@
+// config: .coulisse.json of the repo the tool is used in
+type Cmd struct { cmd string log string file string spec string }
+type Pc struct { ssh string dir string }
+type View struct { name string walk string step int turn float pitch float at string ref string }
+type Place struct { name string walk string env []string views []View }
+type Cfg struct { build Cmd draw Cmd time Cmd pc Pc put Put budget_ms float env []string places []Place }
+var g_cfg_path = ""
+var g_root = ""
+func repo_root() (r) {
+    code, out, _ := exec("git rev-parse --show-toplevel")
+    r = trim(out)
+    if code != 0 { r = "" }
+}
+func find_config(explicit) (path) {
+    path = ""
+    if explicit != "" { return expand(explicit) }
+    if env("COULISSE_CONFIG") != "" { return expand(env("COULISSE_CONFIG")) }
+    if g_root != "" && file_size(g_root + "/.coulisse.json") > 0 { return g_root + "/.coulisse.json" }
+    _, out, _ := exec("git worktree list --porcelain")
+    for _, l := range lines_of(out) {
+        if has_prefix(l, "worktree ") {
+            p := substr(l, 9, len(l)) + "/.coulisse.json"
+            if file_size(p) > 0 { return p }
+        }
+    }
+}
+func load_config(explicit) (c) {
+    g_root = repo_root()
+    if g_root == "" { fail(92, "not_a_repo", "run this inside the game's git worktree", "cd into the worktree") }
+    g_cfg_path = find_config(explicit)
+    if g_cfg_path == "" { fail(92, "no_config", "no .coulisse.json in this repo or its worktrees", "see `coulisse guide`, or pass --config FILE") }
+    text := read_file(g_cfg_path)
+    if !json_valid(text) { fail(85, "bad_config", g_cfg_path + " is not valid JSON", "check it with python3 -m json.tool") }
+    c = parse(text, Cfg{})
+    if c.budget_ms == 0.0 { c.budget_ms = 12.0 }
+}
+func find_place(c, name) (p) {
+    names := []string{}
+    for _, x := range c.places {
+        if x.name == name { return x }
+        names = append(names, x.name)
+    }
+    fail(92, "no_place", "no place '" + name + "' in " + g_cfg_path, "places: " + join(names, " "))
+    p = c.places[0]
+}
+// env prefix for a script: the caller's own variables win over the config's
+func env_prefix(c, p) (r) {
+    seen := make(map[string]string)
+    order := []string{}
+    name := "coulisse-" + base(g_root)
+    all := []string{"JOB=" + name, "PCDIR=" + name}
+    for _, kv := range c.env { all = append(all, kv) }
+    for _, kv := range p.env { all = append(all, kv) }
+    for _, kv := range all {
+        i := index(kv, "=")
+        if i < 1 { continue }
+        k := substr(kv, 0, i)
+        if !has(seen, k) { order = append(order, k) }
+        seen[k] = substr(kv, i + 1, len(kv))
+    }
+    r = ""
+    for _, k := range order {
+        v := seen[k]
+        if env(k) != "" { v = env(k) }
+        r = r + k + "=" + q(v) + " "
+    }
+}
+func env_get(prefix_cfg, p, key) (v) {
+    v = env(key)
+    if v != "" { return }
+    all := []string{}
+    for _, kv := range prefix_cfg.env { all = append(all, kv) }
+    for _, kv := range p.env { all = append(all, kv) }
+    for _, kv := range all {
+        if has_prefix(kv, key + "=") { v = substr(kv, len(key) + 1, len(kv)) }
+    }
+    if v == "" && (key == "PCDIR" || key == "JOB") { v = "coulisse-" + base(g_root) }
+}

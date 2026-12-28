@@ -1,0 +1,29 @@
+func version() (s) { s = "0.1.0" }
+func main() {
+    all := args()
+    a := []string{}
+    explicit := ""
+    i := 1
+    while i < len(all) {
+        if all[i] == "--json" { g_json = true }
+        else if all[i] == "--config" {
+            explicit = flag_value(all, i)
+            i = i + 1
+        }
+        else { a = append(a, all[i]) }
+        i = i + 1
+    }
+    if len(a) == 0 { a = []string{"help"} }
+    cmd := a[0]
+    rest := a[1:]
+    if cmd == "shot" || cmd == "shoot" { cmd_shot(rest, explicit) }
+    else if cmd == "src" { cmd_src(rest) }
+    else if cmd == "time" { cmd_time(rest, explicit) }
+    else if cmd == "put" { cmd_put(rest, explicit) }
+    else if cmd == "guide" { cmd_guide(rest) }
+    else if cmd == "help-json" { cmd_help_json() }
+    else if cmd == "views" { cmd_views(rest, explicit) }
+    else if cmd == "version" || cmd == "--version" { if g_json { println("{\"version\":" + json(version()) + "}") } else { println("coulisse " + version()) } }
+    else if cmd == "help" || cmd == "--help" || cmd == "-h" { println("coulisse shot|time|put|src|views|guide|help-json  (start with: coulisse guide)") }
+    else { fail(80, "unknown_command", "no command '" + cmd + "'", "coulisse help") }
+}

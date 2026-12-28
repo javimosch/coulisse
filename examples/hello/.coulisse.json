@@ -1,0 +1,13 @@
+{
+  "build": {"cmd": "sh build.sh", "log": "build.log"},
+  "draw": {"cmd": "sh draw.sh $SPECS"},
+  "time": {"cmd": "sh times.sh"},
+  "budget_ms": 12,
+  "env": ["SIZE=640 360"],
+  "places": [
+    {"name": "yard", "walk": "round", "views": [
+      {"name": "gate", "step": 10, "turn": 0, "pitch": 0},
+      {"name": "well", "step": 40, "turn": 1.6, "pitch": 0}
+    ]}
+  ]
+}
