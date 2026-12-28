@@ -10,13 +10,15 @@ func ssh_run(c, cmd, secs) (code, out) {
 }
 func ssh_quiet(c, cmd, secs) { _, _ := ssh_run(c, cmd, secs) }
 func ps_run(c, script, secs) (code, out) {
+    run := "run-" + str(now_ms()) + ".ps1"
     f := env("HOME") + "/.cache/coulisse/ps-" + str(now_ms()) + ".ps1"
     write_file(f, script)
     code, out = ssh_run(c, "if not exist " + c.put.root + "\\coulisse-tmp mkdir " + c.put.root + "\\coulisse-tmp", 30)
-    sc, _, se := exec("scp -q -o BatchMode=yes " + q(f) + " " + q(c.pc.ssh + ":" + replace(c.put.root, "\\", "/") + "/coulisse-tmp/run.ps1"))
+    sc, _, se := exec("scp -q -o BatchMode=yes " + q(f) + " " + q(c.pc.ssh + ":" + replace(c.put.root, "\\", "/") + "/coulisse-tmp/" + run))
     remove(f)
     if sc != 0 { fail(103, "pc_unreachable", "cannot copy to the PC: " + trim(se), "is it on? try: ssh " + c.pc.ssh + " ver") }
-    code, out = ssh_run(c, PS() + " -NoProfile -ExecutionPolicy Bypass -File " + c.put.root + "\\coulisse-tmp\\run.ps1", secs)
+    code, out = ssh_run(c, PS() + " -NoProfile -ExecutionPolicy Bypass -File " + c.put.root + "\\coulisse-tmp\\" + run, secs)
+    ssh_quiet(c, "del /q " + c.put.root + "\\coulisse-tmp\\" + run + " 2>nul", 30)
 }
 func pc_lock(c, verb, who) (r) {
     r = ""
@@ -30,6 +32,7 @@ func free_on_death(c, who) {
     held := pc_lock(c, "who", who)
     _, _, _ := exec("T=$PPID; (while kill -0 $T 2>/dev/null; do sleep 3; done; [ \"$(sh " + script + " who)\" = " + q(held) + " ] && sh " + script + " free " + q(who) + ") >/dev/null 2>&1 </dev/null &")
 }
+var g_held = false
 func take_pc(c, who, wait) {
     if c.put.lock == "" { return }
     // a queue lets 'take' through only when nobody is waiting: stand in line once, with 'wait'
@@ -45,10 +48,11 @@ func take_pc(c, who, wait) {
         sleep(5000)
         t = t + 5
     }
+    g_held = true
     free_on_death(c, who)
 }
 func free_and_fail(c, who, code, typ, msg, hint) {
-    pc_lock(c, "free", who)
+    if g_held { pc_lock(c, "free", who) }
     fail(code, typ, msg, hint)
 }
 func ps_quote(s) (r) { r = "'" + replace(s, "'", "''") + "'" }
@@ -59,6 +63,15 @@ func running(c, who) (r) {
     low := to_lower(out)
     r = []string{}
     for _, g := range c.put.games { if contains(low, "\"" + to_lower(g) + "\"") { r = append(r, g) } }
+}
+func refuse_if_running(c, who, what) {
+    up := running(c, who)
+    if len(up) > 0 { free_and_fail(c, who, 100, "game_running", "a game runs on the PC (" + join(up, " ") + "): " + what, "never close it; run again later") }
+}
+// makes the desktop shortcut, unless one of that title leads somewhere else
+func shortcut_ps(c, dir, exe, title) (s) {
+    lnk := c.put.desktop + "\\" + title + ".lnk"
+    s = "$k=" + ps_quote(lnk) + "; $ws=New-Object -ComObject WScript.Shell; if((Test-Path $k) -and $ws.CreateShortcut($k).WorkingDirectory -ne " + ps_quote(dir) + "){ W 'shortcut leads elsewhere: left alone' } else { $l=$ws.CreateShortcut($k); $l.TargetPath=" + ps_quote(dir + "\\" + exe) + "; $l.WorkingDirectory=" + ps_quote(dir) + "; $l.Save(); W 'shortcut made' }"
 }
 func start_script(c, dir, exe, title) (s) {
     set := ""
@@ -82,10 +95,7 @@ func start_script(c, dir, exe, title) (s) {
     s = s + "if($p.HasExited){ W ('no it ended by itself, code ' + $p.ExitCode + ': ' + ((Get-Content " + ps_quote(tmp + "\\o.txt") + "," + ps_quote(tmp + "\\e.txt") + " -ErrorAction SilentlyContinue | Select-Object -Last 3) -join ' / ')); exit }\n"
     s = s + "if($w -eq 0){ W 'no no window after 60 s' } else { W ('yes ' + $w) }\n"
     s = s + "$null=$p.CloseMainWindow(); if(-not $p.WaitForExit(8000)){ Stop-Process -Id $p.Id -Force }\n"
-    if title != "" {
-        lnk := c.put.desktop + "\\" + title + ".lnk"
-        s = s + "if($w -gt 0){ $k=" + ps_quote(lnk) + "; $ws=New-Object -ComObject WScript.Shell; if((Test-Path $k) -and $ws.CreateShortcut($k).WorkingDirectory -ne " + ps_quote(dir) + "){ W 'shortcut leads elsewhere: left alone' } else { $l=$ws.CreateShortcut($k); $l.TargetPath=" + ps_quote(dir + "\\" + exe) + "; $l.WorkingDirectory=" + ps_quote(dir) + "; $l.Save(); W 'shortcut made' } }\n"
-    }
+    if title != "" { s = s + "if($w -gt 0){ " + shortcut_ps(c, dir, exe, title) + " }\n" }
 }
 func start_once(c, who, dir, exe, title) (started, ms, said) {
     tmp := c.put.root + "\\coulisse-tmp"
@@ -192,16 +202,19 @@ func cmd_put(a, explicit) {
     if sc != 0 { fail(110, "internal", "cannot checksum: " + se, "") }
     want := make(map[string]string)
     for _, l := range lines_of(trim(so)) { if len(l) > 68 { want[replace(substr(l, 68, len(l)), "/", "\\")] = substr(l, 0, 64) } }
-    take_pc(c, who, wait)
     root := c.put.root
     dir := root + "\\" + name
+    // a folder that is not there yet disturbs nobody: copy it and make the shortcut without a turn
+    lc, there := ssh_run(c, "if exist " + dir + " (echo THERE) else (echo NONE)", 30)
+    if lc != 0 { fail(103, "pc_unreachable", "cannot look at the PC: " + tail_lines(there, 2), "is it on?") }
+    is_new := contains(there, "NONE")
+    if !is_new { take_pc(c, who, wait) }
     fresh := dir + "-new"
     was := dir + "-before"
     exes := []string{}
     if exe != "" { exes = append(exes, exe) }
     for _, g := range c.put.games { exes = append(exes, g) }
-    up := running(c, who)
-    if len(up) > 0 { free_and_fail(c, who, 100, "game_running", "a game runs on the PC (" + join(up, " ") + "): nothing done", "never close it; run again later") }
+    if !is_new { refuse_if_running(c, who, "nothing done") }
     eprintln("sending " + str(len(want)) + " files...")
     ssh_quiet(c, "if exist " + fresh + " rmdir /s /q " + fresh, 60)
     mc, mo := ssh_run(c, "mkdir " + fresh, 30)
@@ -236,8 +249,22 @@ func cmd_put(a, explicit) {
     started := false
     ms := 0
     said := "not started (--no-start)"
-    if start && exe != "" { started, ms, said = start_once(c, who, dir, exe, title) }
-    pc_lock(c, "free", who)
+    link := ""
+    if is_new && title != "" && exe != "" {
+        _, o := ps_run(c, "function W($t){ Write-Output $t }\n" + shortcut_ps(c, dir, exe, title) + "\n", 60)
+        link = trim(o) + "; "
+        title = ""
+    }
+    if start && exe != "" {
+        if is_new {
+            eprintln("installed " + dir + "; waiting for a turn to start it once")
+            take_pc(c, who, wait)
+            refuse_if_running(c, who, "installed at " + dir + ", not started")
+        }
+        started, ms, said = start_once(c, who, dir, exe, title)
+    }
+    said = link + said
+    if g_held { pc_lock(c, "free", who) }
     took := float(now_ms() - t0) / 1000.0
     if g_json {
         println(json(PutOut{!start || started, dir, before, len(keys(want)), differ, started, ms, said, took}))
@@ -245,7 +272,8 @@ func cmd_put(a, explicit) {
         println(dir + ": " + str(len(keys(want))) + " files, all the same, in " + f1(took) + " s")
         if before != "" { println("old one: " + before) }
         if started { println("started: window after " + str(ms) + " ms. " + said) }
-        else { println("NOT started: " + said) }
+        else if start { println("NOT started: " + said) }
+        else { println(said) }
     }
     if start && !started {
         if has_prefix(said, "busy ") { fail(100, "pc_busy", "installed, but " + said, "start it later: run put again when nobody is at the PC") }

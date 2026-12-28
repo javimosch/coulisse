@@ -49,7 +49,14 @@ case "$1" in take) [ -f got ] && echo yours || echo "HELD by x";; wait) touch go
 EOT
 mkdir -p built && touch built/a.exe
 printf '{"pc":{"ssh":"nowhere.invalid","dir":"x"},"put":{"root":"C:\\\\x","lock":"q.sh"}}' > .coulisse.json
-"$B" put built --name t --wait 30 >/dev/null 2>&1; has queue_wait "$(tr '\n' ' ' < verbs)" "take wait take "
+mkdir -p bin; printf '#!/bin/sh\nfor a; do case "$a" in *"echo THERE"*) echo "$PCSAYS";; *tasklist*) echo "nothing";; esac; done\ncat >/dev/null 2>&1; exit 0\n' > bin/ssh; printf '#!/bin/sh\nexit 0\n' > bin/scp; chmod +x bin/ssh bin/scp
+PCSAYS=THERE PATH="$PWD/bin:$PATH" "$B" put built --name t --wait 30 >/dev/null 2>&1; has queue_wait "$(tr '\n' ' ' < verbs)" "take wait take "
+# a folder that is new there takes no turn and frees none
+rm -f verbs got; PCSAYS=NONE PATH="$PWD/bin:$PATH" "$B" put built --name t --no-start >/dev/null 2>&1; is new_folder_no_turn "$(cat verbs 2>/dev/null)" ""
+# shared lane: the draw script is told, no times
+cd "$T"; printf '{"draw":{"cmd":"echo shared=$COULISSE_SHARED >> seen; MODE=good sh draw.sh \\"$OUT\\" $SPECS"},"time":{"cmd":"true"},"places":[{"name":"p","walk":"w","views":[{"name":"v","step":1}]}]}' > .coulisse.json
+o=$("$B" shot p --shared 2>/dev/null); has shared_says "$o" "no time: shared lane"; is shared_no_ms "$(printf '%s' "$o" | grep -c ' ms')" 0; has shared_env "$(cat seen)" "shared=1"
+is shared_times "$(code "$B" shot p --shared --times)" 80; is shared_time "$(code "$B" time p --shared)" 80
 # the example a stranger starts from
 cp -r "$SRC/examples/hello" "$T/hello"; cd "$T/hello"; git init -q
 o=$("$B" shot yard --build 2>/dev/null); has example_shot "$o" "sheet: "; has example_ms "$o" " ms  lum "

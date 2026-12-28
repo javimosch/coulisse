@@ -28,6 +28,8 @@ Write `.coulisse.json` and up to three scripts (build, draw, time); start from `
 
 - `src` needs nothing else: GLSL, C and Machin files.
 - `shot` and `time` need your scripts; where they run is up to them.
+- `put` installs a new folder without taking your PC lock; only replacing one, or starting it, takes a turn.
+- `shot --shared` draws beside other jobs and prints no times.
 - `put`, and removing stale pictures on the PC, need `ssh`/`scp`, `tar` on both ends and a Windows test PC.
 
 ## Tests

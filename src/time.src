@@ -61,7 +61,8 @@ func cmd_time(a, explicit) {
     i := 0
     while i < len(a) {
         x := a[i]
-        if x == "--every" {
+        if x == "--shared" { fail(80, "usage", "time needs the PC alone: no shared lane", "run time without --shared") }
+        else if x == "--every" {
             every = parse_int(flag_value(a, i))
             i = i + 1
         }
@@ -86,6 +87,6 @@ func cmd_time(a, explicit) {
     dir := out_dir(place)
     if build { do_build(c, p, dir) }
     // the draw script with no views only sends what changed (and the walks) to the PC
-    draw_group(c, p, dir, "", []string{}, []string{})
+    draw_group(c, p, dir, "", []string{}, []string{}, false)
     time_walk(c, p, walk, every, top)
 }

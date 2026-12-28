@@ -1,6 +1,6 @@
 // shot: build if asked, wait for the PC (inside the repo's script), draw, sheet, numbers
 type Shot struct { view string ms float over bool file string lum int rgb string empty bool why string ref string ref_lum int ref_rgb string grid []string ref_grid []string }
-type ShotOut struct { ok bool place string built_s float draw_s float budget_ms float size string shots []Shot sheet string dir string }
+type ShotOut struct { ok bool shared bool place string built_s float draw_s float budget_ms float size string shots []Shot sheet string dir string }
 func run_in_root(cmd) (code, out) {
     c, o, e := exec("cd " + q(g_root) + " && " + cmd + " 2>&1")
     code = c
@@ -65,11 +65,12 @@ func forget_on_pc(c, p, files) {
     for _, f := range files { parts = append(parts, "del /q " + dir + "\\" + f + " 2>nul") }
     _, _, _ := exec("timeout 30 ssh -o ConnectTimeout=10 " + c.pc.ssh + " " + q(join(parts, " & ")) + " >/dev/null 2>&1")
 }
-func draw_group(c, p, dir, at, specs, files) (times) {
+func draw_group(c, p, dir, at, specs, files, shared) (times) {
     forget_on_pc(c, p, files)
     args := ""
     for _, s := range specs { args = args + " " + q(s) }
     pre := env_prefix(c, p) + "OUT=" + q(dir) + " "
+    if shared { pre = pre + "COULISSE_SHARED=1 " } else { pre = pre + "COULISSE_SHARED= " }
     if at != "" { pre = pre + "AT=" + q(at) + " " }
     cmd := replace(c.draw.cmd, "$SPECS", args)
     code, out := run_in_root(pre + "sh -c " + q(cmd))
@@ -92,18 +93,19 @@ func error_lines_of(s, word) (r) {
         if contains(l, word) { r = r + l + "\n" }
     }
 }
-func make_sheet(dir, shots, beside) (path) {
+func make_sheet(dir, shots, beside, shared) (path) {
     path = dir + "/sheet.jpg"
     remove(path)
     args := ""
     for _, sh := range shots {
         f := sh.file
         label := sh.view
+        if !shared { label = label + "  " + f1(sh.ms) + " ms" }
         if sh.empty {
             f = "null:"
             label = sh.view + " EMPTY"
         }
-        args = args + " -label " + q(label + "  " + f1(sh.ms) + " ms") + " " + q(f)
+        args = args + " -label " + q(label) + " " + q(f)
         if beside {
             if sh.ref != "" {
                 args = args + " -label " + q(sh.view + " reference") + " " + q(sh.ref)
@@ -135,6 +137,7 @@ func cmd_shot(a, explicit) {
     build := false
     refs := false
     times := false
+    shared := false
     colour := false
     beside := ""
     at := ""
@@ -149,6 +152,7 @@ func cmd_shot(a, explicit) {
         if x == "--build" { build = true }
         else if x == "--ref" { refs = true }
         else if x == "--times" { times = true }
+        else if x == "--shared" { shared = true }
         else if x == "--colour" || x == "--color" { colour = true }
         else if x == "--beside" {
             beside = expand(flag_value(a, i))
@@ -185,6 +189,7 @@ func cmd_shot(a, explicit) {
         i = i + 1
     }
     if place == "" { fail(80, "usage", "shot needs a place", "coulisse views") }
+    if shared && times { fail(80, "usage", "--times needs the PC alone: not with --shared", "drop one of them") }
     c := load_config(explicit)
     p := find_place(c, place)
     views := []View{}
@@ -238,7 +243,7 @@ func cmd_shot(a, explicit) {
             group = append(group, v)
         }
         for _, f := range files { remove(dir + "/" + f) }
-        ms := draw_group(c, p, dir, spot, specs, files)
+        ms := draw_group(c, p, dir, spot, specs, files, shared)
         k := 0
         m := 0
         for _, v := range group {
@@ -247,7 +252,7 @@ func cmd_shot(a, explicit) {
             rename(dir + "/" + files[k], path)
             g := grid_of(path)
             time := 0.0
-            if !g.empty && m < len(ms) {
+            if !shared && !g.empty && m < len(ms) {
                 time = ms[m]
                 m = m + 1
             }
@@ -277,20 +282,22 @@ func cmd_shot(a, explicit) {
         }
     }
     drawn := float(now_ms() - t) / 1000.0
-    sheet := make_sheet(dir, shots, refs)
+    sheet := make_sheet(dir, shots, refs, shared)
     empties := 0
     for _, sh := range shots { if sh.empty { empties = empties + 1 } }
     size := env_get(c, p, "SIZE")
     if g_json {
-        println(json(ShotOut{empties == 0, place, built, drawn, c.budget_ms, size, shots, sheet, dir}))
+        println(json(ShotOut{empties == 0, shared, place, built, drawn, c.budget_ms, size, shots, sheet, dir}))
     } else {
         head := place + ": drew " + str(len(shots) - empties) + "/" + str(len(shots)) + " at " + size + " in " + f1(drawn) + " s"
         if build { head = place + ": built in " + f1(built) + " s; drew " + str(len(shots) - empties) + "/" + str(len(shots)) + " at " + size + " in " + f1(drawn) + " s" }
         println(head)
+        if shared { println("no time: shared lane") }
         for _, sh := range shots {
             l := " " + pad(sh.view, 8) + " " + f1(sh.ms) + " ms"
             if sh.over { l = l + " OVER " + f1(c.budget_ms) }
             if sh.ms == 0.0 { l = " " + pad(sh.view, 8) + " no time printed" }
+            if shared { l = " " + pad(sh.view, 8) }
             if sh.empty { l = " " + pad(sh.view, 8) + " EMPTY: " + sh.why } else {
                 l = l + "  lum " + str(sh.lum) + " rgb " + sh.rgb
                 if sh.ref != "" { l = l + "  | ref lum " + str(sh.ref_lum) + " rgb " + sh.ref_rgb }

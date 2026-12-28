@@ -2,7 +2,7 @@
 type Cmd2 struct { name string args string does string }
 func commands() (c) {
     c = []Cmd2{
-        Cmd2{"shot", "PLACE [VIEW...] [--build] [--ref|--beside IMG] [--at X,Z] [--step N] [--turn R] [--pitch R] [--walk NAME] [--colour] [--times] [--out DIR]", "draw the named views on the test PC: ms per picture, mean colour, one contact sheet"},
+        Cmd2{"shot", "PLACE [VIEW...] [--build] [--ref|--beside IMG] [--at X,Z] [--step N] [--turn R] [--pitch R] [--walk NAME] [--colour] [--times] [--shared] [--out DIR]", "draw the named views on the test PC: ms per picture, mean colour, one contact sheet"},
         Cmd2{"time", "PLACE [WALK] [--every N] [--top N] [--build]", "the dearest places of a recorded walk, against the frame budget"},
         Cmd2{"put", "FOLDER --name NAME [--exe F] [--env K=V] [--shortcut TITLE] [--as NAME] [--wait S] [--no-start]", "install a built folder on the test PC (old one kept as NAME-before) and start it once, muted"},
         Cmd2{"src", "[FILE|DIR] --func NAME [--grep TEXT] [--around N] [--no-comments]", "one function, macro, constant or struct in short lines with line numbers"},
@@ -43,6 +43,8 @@ func guide_text() (t) {
         "## Pictures",
         "shot prints per view: ms per picture (OVER n when above the budget), mean brightness 'lum' 0-255 and 'rgb'; with a reference also a 4x3 grid of mean colours (rows top to bottom, split by /), picture then reference: correct colours from these numbers without opening a picture.",
         "Views and places are in .coulisse.json. An own spot: --at X,Z --turn R (radians) --pitch R --step N.",
+        "--shared (pictures only): the draw script gets COULISSE_SHARED=1 and may draw beside other jobs, so no times are printed. time needs the PC alone.",
+        "put into a folder that does not exist yet copies and makes the shortcut without the lock; only the start takes it (none with --no-start).",
         "The PC is shared: the lock is waited for, never forced; a running game is never closed. Exit 100 means try later.",
         "Run long commands in the background rather than under a short timeout.",
         "",
@@ -54,7 +56,7 @@ func guide_text() (t) {
         "All get the config's env[] (your own variables win), JOB and PCDIR. Exit 75, or a line with 'PC busy', means: try later.",
         "build.cmd: gets OUT. Build into it. Non-zero exit = failed; lines with 'error' from OUT/<build.log> are shown.",
         "draw.cmd: gets OUT, AT (may be unset) and, where the text says $SPECS, one word per view from draw.spec (default {walk}:{step}:{turn}:{pitch}).",
-        "          For each word write OUT/<word with ':' as '_'>.png, and print one line holding 'N ms a picture' per picture, in the same order. No words: only send the build.",
+        "          For each word write OUT/<word with ':' as '_'>.png, and print one line holding 'N ms a picture' per picture, in the same order. No words: only send the build. COULISSE_SHARED=1 when other jobs may share the PC: take that lane, and no local GPU lock.",
         "time.cmd: gets WALK and EVERY. Print lines 'step N A B C D': the time ahead, right, back, left in 1/100 ms.",
         "",
         "## Lock",
